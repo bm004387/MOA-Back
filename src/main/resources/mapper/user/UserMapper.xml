@@ -87,6 +87,34 @@
                    )
     </insert>
 
+    <!-- 회원가입 시 개인정보 처리방침 동의 이력을 저장합니다. -->
+    <insert id="insertAgreement" parameterType="com.buc.moa.user.vo.request.UserAgreementVO">
+        /* com.buc.moa.user.mapper.UserMapper.insertAgreement 개인정보 처리방침 동의 저장 */
+        INSERT INTO TB_USR_AGR
+                   (
+                     USR_ID
+                   , AGR_TYP
+                   , AGR_VER
+                   , AGR_YN
+                   , AGR_DTM
+                   , FRST_REG_USER_ID
+                   , FRST_REG_DTM
+                   , LAST_MOD_USER_ID
+                   , LAST_MOD_DTM
+                   )
+        VALUES     (
+                     #{usrId}
+                   , #{agrTyp}
+                   , #{agrVer}
+                   , #{agrYn}
+                   , CURRENT_TIMESTAMP
+                   , #{frstRegUserId}
+                   , TO_CHAR(CURRENT_TIMESTAMP, 'YYYYMMDDHH24MISS')
+                   , #{lastModUserId}
+                   , TO_CHAR(CURRENT_TIMESTAMP, 'YYYYMMDDHH24MISS')
+                   )
+    </insert>
+
     <update id="updatePassword">
         UPDATE TB_USR
            SET PWD = #{pwd}, LAST_MOD_USER_ID = #{lastModUserId}, LAST_MOD_DTM = TO_CHAR(CURRENT_TIMESTAMP, 'YYYYMMDDHH24MISS')

@@ -1,0 +1,175 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.buc.moa.mealplan.mapper.MealPlanMapper">
+
+    <!-- 월요일부터 다음 월요일 전까지의 식단과 레시피 요약을 조회합니다. -->
+    <select id="selectMealPlans" resultType="com.buc.moa.mealplan.vo.MealPlanVO">
+        SELECT MP.PLN_SEQ AS "planSeq"
+             , TO_CHAR(MP.MEAL_DT, 'YYYY-MM-DD') AS "mealDate"
+             , MP.MEAL_TYP AS "mealType"
+             , P.POST_SEQ AS "postSeq"
+             , P.POST_TTL AS "title"
+             , CT.COM_DTL_DESC AS "categoryName"
+             , R.COOK_MIN AS "cookingMinutes"
+             , MP.SERV_QTY AS "servings"
+             , PHOTO.FIL_SEQ AS "finishedPhotoFilSeq"
+          FROM moa.TB_ML_PLN MP
+          JOIN moa.TB_COMM_POST P
+            ON P.POST_SEQ = MP.POST_SEQ
+          JOIN moa.TB_RCP R
+            ON R.POST_SEQ = P.POST_SEQ
+          LEFT JOIN moa.TB_COM_CD_DTL CT
+            ON CT.COM_CD = 'RCP_CTG'
+           AND CT.COM_DTL_CD = R.RCP_CTG_CD
+          LEFT JOIN LATERAL (
+                SELECT PF.FIL_SEQ
+                  FROM moa.TB_COMM_POST_FILE PF
+                 WHERE PF.POST_SEQ = P.POST_SEQ
+                 ORDER BY PF.SORT_ORD
+                 LIMIT 1
+          ) PHOTO ON TRUE
+         WHERE MP.USR_ID = #{usrId}
+           AND MP.MEAL_DT >= CAST(#{weekStart} AS DATE)
+           AND MP.MEAL_DT &lt; CAST(#{weekEnd} AS DATE)
+         ORDER BY MP.MEAL_DT, MP.MEAL_TYP, MP.PLN_SEQ
+    </select>
+
+    <!-- 한 사용자·날짜·식사 슬롯에는 레시피 한 건만 두고 재선택하면 교체합니다. -->
+    <insert id="upsertMealPlan">
+        INSERT INTO moa.TB_ML_PLN (
+            USR_ID
+            , MEAL_DT
+            , MEAL_TYP
+            , POST_SEQ
+            , SERV_QTY
+            , FRST_REG_USER_ID
+            , LAST_MOD_USER_ID
+            , LAST_MOD_DTM
+        )
+        VALUES (
+            #{usrId}
+            , CAST(#{mealDate} AS DATE)
+            , #{mealType}
+            , #{postSeq}
+            , #{servings}
+            , #{frstRegUserId}
+            , #{lastModUserId}
+            , TO_CHAR(CURRENT_TIMESTAMP, 'YYYYMMDDHH24MISS')
+        )
+        ON CONFLICT (USR_ID, MEAL_DT, MEAL_TYP)
+        DO UPDATE SET POST_SEQ = EXCLUDED.POST_SEQ
+                    , SERV_QTY = EXCLUDED.SERV_QTY
+                    , LAST_MOD_USER_ID = EXCLUDED.LAST_MOD_USER_ID
+                    , LAST_MOD_DTM = TO_CHAR(CURRENT_TIMESTAMP, 'YYYYMMDDHH24MISS')
+    </insert>
+
+    <!-- upsert 이후 사용자·날짜·식사 슬롯으로 해당 식단 키를 가져옵니다. -->
+    <select id="selectMealPlanSeq" resultType="long">
+        SELECT PLN_SEQ
+          FROM moa.TB_ML_PLN
+         WHERE USR_ID = #{usrId}
+           AND MEAL_DT = CAST(#{mealDate} AS DATE)
+           AND MEAL_TYP = #{mealType}
+    </select>
+
+    <!-- 로그인 사용자 소유 식단만 삭제합니다. -->
+    <delete id="deleteMealPlan">
+        DELETE FROM moa.TB_ML_PLN
+         WHERE PLN_SEQ = #{planSeq}
+           AND USR_ID = #{usrId}
+    </delete>
+
+    <!-- 주간 레시피의 재료량을 조리 인분에 맞춰 환산하고 재료 코드·단위별로 합산합니다. -->
+    <select id="selectShoppingList" resultType="com.buc.moa.mealplan.vo.ShoppingListItemVO">
+        WITH PLANNED_INGR AS (
+            SELECT MP.PLN_SEQ
+                 , RI.INGR_GRP_CD
+                 , RI.INGR_CD
+                 , RI.INGR_NM_SNAP
+                 , MP.POST_SEQ
+                 , COALESCE(RI.UNIT_CD, '000') AS UNIT_KEY
+                 , RI.INGR_AMT
+                 , MP.SERV_QTY AS PLAN_SERV_QTY
+                 , COALESCE(NULLIF(R.SERV_QTY, 0), 1) AS RECIPE_SERV_QTY
+              FROM moa.TB_ML_PLN MP
+              JOIN moa.TB_COMM_POST P
+                ON P.POST_SEQ = MP.POST_SEQ
+               AND P.POST_STAT IN (#{postActive}, 'ACTIVE')
+              JOIN moa.TB_RCP R
+                ON R.POST_SEQ = P.POST_SEQ
+              JOIN moa.TB_RCP_INGR RI
+                ON RI.POST_SEQ = P.POST_SEQ
+             WHERE MP.USR_ID = #{usrId}
+               AND MP.MEAL_DT >= CAST(#{weekStart} AS DATE)
+               AND MP.MEAL_DT &lt; CAST(#{weekStart} AS DATE) + INTERVAL '7 days'
+        )
+        SELECT PI.INGR_GRP_CD AS "ingredientGroupCode"
+             , PI.INGR_CD AS "ingredientCode"
+             , COALESCE(IC.COM_DTL_DESC, MIN(PI.INGR_NM_SNAP)) AS "ingredientName"
+             , CASE WHEN COUNT(PI.INGR_AMT) = 0 THEN NULL
+                    ELSE SUM(PI.INGR_AMT * PI.PLAN_SERV_QTY / PI.RECIPE_SERV_QTY)
+                END AS "amount"
+             , NULLIF(PI.UNIT_KEY, '000') AS "unitCode"
+             , UC.COM_DTL_DESC AS "unitName"
+             , COUNT(DISTINCT PI.POST_SEQ)::INTEGER AS "recipeCount"
+             , COALESCE(BOOL_OR(SC.CHK_YN = 'Y'), FALSE) AS "checked"
+          FROM PLANNED_INGR PI
+          LEFT JOIN moa.TB_COM_CD_DTL IC
+            ON IC.COM_CD = PI.INGR_GRP_CD
+           AND IC.COM_DTL_CD = PI.INGR_CD
+          LEFT JOIN moa.TB_COM_CD_DTL UC
+            ON UC.COM_CD = 'RCP_UNIT'
+           AND UC.COM_DTL_CD = PI.UNIT_KEY
+          LEFT JOIN moa.TB_ML_SHK SC
+            ON SC.USR_ID = #{usrId}
+           AND SC.WK_STRT_DT = CAST(#{weekStart} AS DATE)
+           AND SC.INGR_GRP_CD = PI.INGR_GRP_CD
+           AND SC.INGR_CD = PI.INGR_CD
+           AND SC.UNIT_CD = PI.UNIT_KEY
+         GROUP BY PI.INGR_GRP_CD, PI.INGR_CD, PI.UNIT_KEY, IC.COM_DTL_DESC, UC.COM_DTL_DESC
+         ORDER BY PI.INGR_GRP_CD, PI.INGR_CD, PI.UNIT_KEY
+    </select>
+
+    <!-- 선택한 재료가 이번 주 계획에 존재할 때만 체크 상태를 저장합니다. -->
+    <insert id="upsertShoppingCheck">
+        INSERT INTO moa.TB_ML_SHK (
+            USR_ID
+            , WK_STRT_DT
+            , INGR_GRP_CD
+            , INGR_CD
+            , UNIT_CD
+            , CHK_YN
+            , FRST_REG_USER_ID
+            , LAST_MOD_USER_ID
+            , LAST_MOD_DTM
+        )
+        SELECT #{usrId}
+             , CAST(#{weekStart} AS DATE)
+             , #{ingredientGroupCode}
+             , #{ingredientCode}
+             , #{unitCode}
+             , #{checkedYn}
+             , #{usrId}
+             , #{usrId}
+             , TO_CHAR(CURRENT_TIMESTAMP, 'YYYYMMDDHH24MISS')
+         WHERE EXISTS (
+                SELECT 1
+                  FROM moa.TB_ML_PLN MP
+                  JOIN moa.TB_RCP_INGR RI
+                    ON RI.POST_SEQ = MP.POST_SEQ
+                  JOIN moa.TB_COMM_POST P
+                    ON P.POST_SEQ = MP.POST_SEQ
+                   AND P.POST_STAT IN (#{postActive}, 'ACTIVE')
+                 WHERE MP.USR_ID = #{usrId}
+                   AND MP.MEAL_DT >= CAST(#{weekStart} AS DATE)
+                   AND MP.MEAL_DT &lt; CAST(#{weekStart} AS DATE) + INTERVAL '7 days'
+                   AND RI.INGR_GRP_CD = #{ingredientGroupCode}
+                   AND RI.INGR_CD = #{ingredientCode}
+                   AND COALESCE(RI.UNIT_CD, '000') = #{unitCode}
+         )
+        ON CONFLICT (USR_ID, WK_STRT_DT, INGR_GRP_CD, INGR_CD, UNIT_CD)
+        DO UPDATE SET CHK_YN = EXCLUDED.CHK_YN
+                    , LAST_MOD_USER_ID = EXCLUDED.LAST_MOD_USER_ID
+                    , LAST_MOD_DTM = TO_CHAR(CURRENT_TIMESTAMP, 'YYYYMMDDHH24MISS')
+    </insert>
+</mapper>

@@ -22,6 +22,7 @@ import com.buc.moa.auth.vo.record.PasswordResetRequest;
 import com.buc.moa.auth.vo.response.RecoveryIdResponse;
 import com.buc.moa.auth.service.SmsService;
 import com.buc.moa.user.vo.request.UserVO;
+import com.buc.moa.user.vo.request.UserAgreementVO;
 import com.buc.moa.util.MsgUtil;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -31,6 +32,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class AuthServiceImpl implements AuthService {
+
+    private static final String PRIVACY_POLICY_VERSION = "2026-11-27-v1";
 
     private final UserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
@@ -89,6 +92,15 @@ public class AuthServiceImpl implements AuthService {
     @Transactional
     public SignupResponse signup(SignupRequest request) {
 
+        if (!Boolean.TRUE.equals(request.privacyConsent())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    msgUtil.getMsg("SIGNUP", "007"));
+        }
+        if (!PRIVACY_POLICY_VERSION.equals(request.privacyPolicyVersion())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    msgUtil.getMsg("SIGNUP", "008"));
+        }
+
         if (!PasswordInputPolicy.isWithinBcryptLimit(request.pwd())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, msgUtil.getMsg("AUTH", "012"));
         }
@@ -116,6 +128,14 @@ public class AuthServiceImpl implements AuthService {
         user.setAdr(request.adr());
         user.setDtlAdr(request.dtlAdr());
         userMapper.insertUser(user);
+
+        UserAgreementVO agreement = new UserAgreementVO();
+        agreement.setSystemUserId(request.usrId());
+        agreement.setUsrId(request.usrId());
+        agreement.setAgrTyp("PRIVACY");
+        agreement.setAgrVer(PRIVACY_POLICY_VERSION);
+        agreement.setAgrYn("Y");
+        userMapper.insertAgreement(agreement);
 
 
         return new SignupResponse(msgUtil.getMsg("SIGNUP", "003"), request.usrId());

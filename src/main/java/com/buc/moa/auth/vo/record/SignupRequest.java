@@ -29,7 +29,11 @@ public record SignupRequest(
         String adr,
 
         @Size(max = 255)
-        String dtlAdr
+        String dtlAdr,
+
+        Boolean privacyConsent,
+
+        String privacyPolicyVersion
 
 ) {
 }

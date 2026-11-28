@@ -1,6 +1,7 @@
 package com.buc.moa.user.mapper;
 
 import com.buc.moa.user.vo.request.UserVO;
+import com.buc.moa.user.vo.request.UserAgreementVO;
 
 public interface UserMapper {
 
@@ -14,6 +15,8 @@ public interface UserMapper {
 
 
     void insertUser(UserVO usrId);
+
+    void insertAgreement(UserAgreementVO agreement);
 
     int updatePassword(UserVO user);
 
